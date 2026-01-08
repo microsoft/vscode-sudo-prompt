@@ -2,6 +2,7 @@
 
 ### Changed
 
+- Moved the repository to https://github.com/microsoft/vscode-sudo-prompt
 - Support node.js 24
 
 ## [9.3.1] 2021-11-19
