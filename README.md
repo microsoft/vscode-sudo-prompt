@@ -1,4 +1,4 @@
-# sudo-prompt
+# vscode-sudo-prompt
 
 Run a non-graphical terminal command using `sudo`, prompting the user with a graphical OS dialog if necessary. Useful for background Node.js applications or native Electron apps that need `sudo`.
 
@@ -16,7 +16,7 @@ Run a non-graphical terminal command using `sudo`, prompting the user with a gra
 ## Installation
 `sudo-prompt` has no external dependencies and does not require any native bindings.
 ```
-npm install sudo-prompt
+npm install @vscode/sudo-prompt
 ```
 
 ## Usage
