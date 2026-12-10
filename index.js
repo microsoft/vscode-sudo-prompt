@@ -21,6 +21,14 @@ function EscapeDoubleQuotes(string) {
   return string.replace(/"/g, '\\"');
 }
 
+function BatchEscapeLiteral(string) {
+  if (typeof string !== 'string') throw new Error('Expected a string.');
+  // In a batch file "%%" becomes "%", and cmd metacharacters are escaped with
+  // "^". We use the quoted "set KEY=value" form because a bare set line does
+  // not honor ^ escapes for & and | (cmd still splits the line there).
+  return string.replace(/%/g, '%%').replace(/([<>\\|&^"])/g, '^$1');
+}
+
 function isObject(arg) {
   return arg !== null && typeof arg === 'object';
 }
@@ -623,7 +631,7 @@ function WindowsWriteCommandScript(instance, end) {
   script.push('chcp 65001>nul');
   // Preserve current working directory:
   // We pass /d as an option in case the cwd is on another drive (issue 70).
-  script.push('cd /d "' + cwd + '"');
+  script.push('cd /d "' + BatchEscapeLiteral(cwd) + '"');
   // Export environment variables:
   for (var key in instance.options.env) {
     // "The characters <, >, |, &, ^ are special command shell characters, and
@@ -633,8 +641,10 @@ function WindowsWriteCommandScript(instance, end) {
     // part of the environment variable value."
     // In other words, Windows assigns everything that follows the equals sign
     // to the value of the variable, whereas Unix systems ignore double quotes.
+    // The quoted set form is required: a bare set line does not honor ^ escapes
+    // for & and |, and an unescaped % starts variable expansion.
     var value = instance.options.env[key];
-    script.push('set ' + key + '=' + value.replace(/([<>\\|&^])/g, '^$1'));
+    script.push('set "' + key + '=' + BatchEscapeLiteral(value) + '"');
   }
   script.push(instance.command);
   script = script.join('\r\n');
@@ -657,10 +667,11 @@ function WindowsWriteExecuteScript(instance, end) {
   var script = [];
   script.push('@echo off');
   script.push(
-    'call "' + instance.pathCommand + '"' +
-    ' > "' + instance.pathStdout + '" 2> "' + instance.pathStderr + '"'
+    'call "' + BatchEscapeLiteral(instance.pathCommand) + '"' +
+    ' > "' + BatchEscapeLiteral(instance.pathStdout) + '"' +
+    ' 2> "' + BatchEscapeLiteral(instance.pathStderr) + '"'
   );
-  script.push('(echo %ERRORLEVEL%) > "' + instance.pathStatus + '"');
+  script.push('(echo %ERRORLEVEL%) > "' + BatchEscapeLiteral(instance.pathStatus) + '"');
   script = script.join('\r\n');
   Node.fs.writeFile(instance.pathExecute, script, 'utf-8', end);
 }
