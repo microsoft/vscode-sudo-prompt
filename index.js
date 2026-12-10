@@ -526,9 +526,9 @@ function WindowsElevate(instance, end) {
   command.push('-FilePath');
   // Escape characters for cmd using double quotes:
   // Escape characters for PowerShell using single quotes:
-  // Escape single quotes for PowerShell using backtick:
+  // Escape single quotes for PowerShell by doubling them:
   // See: https://ss64.com/ps/syntax-esc.html
-  command.push('"\'' + instance.pathExecute.replace(/'/g, "`'") + '\'"');
+  command.push('"\'' + instance.pathExecute.replace(/'/g, "''") + '\'"');
   command.push('-WindowStyle hidden');
   command.push('-Verb runAs');
   command = command.join(' ');
