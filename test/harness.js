@@ -289,12 +289,20 @@ function createHarness(options) {
         settled = true;
         realClearTimeout(guard);
         global.setTimeout = previousSetTimeout;
-        process.removeListener('uncaughtException', onUncaught);
+        if (process.setUncaughtExceptionCaptureCallback) {
+          process.setUncaughtExceptionCaptureCallback(null);
+        } else {
+          process.removeListener('uncaughtException', onUncaught);
+        }
         resolve(value);
       }
 
       global.setTimeout = fastSetTimeout;
-      process.on('uncaughtException', onUncaught);
+      if (process.setUncaughtExceptionCaptureCallback) {
+        process.setUncaughtExceptionCaptureCallback(onUncaught);
+      } else {
+        process.on('uncaughtException', onUncaught);
+      }
       guard = realSetTimeout(function () {
         finish({ timeout: true });
       }, guardMs);
