@@ -542,12 +542,26 @@ function WindowsElevate(instance, end) {
   command = command.join(' ');
   var child = Node.child.exec(command, { encoding: 'utf-8' },
     function(error, stdout, stderr) {
-      // We used to return PERMISSION_DENIED only for error messages containing
-      // the string 'canceled by the user'. However, Windows internationalizes
-      // error messages (issue 96) so now we must assume all errors here are
-      // permission errors. This seems reasonable, given that we already run the
-      // user's command in a subshell.
-      if (error) return end(new Error(PERMISSION_DENIED), stdout, stderr);
+      if (error) {
+        var elevationError = new Error(PERMISSION_DENIED);
+        elevationError.code = 'ELEVATION_FAILED';
+        elevationError.cause = error;
+        var details = (stderr || '') + ' ' + (error.message || '');
+        if (error.code === 'ENOENT') {
+          elevationError.code = 'ELEVATION_UNAVAILABLE';
+          elevationError.message =
+            'Unable to start PowerShell to request elevation.';
+        } else if (/cancel/i.test(details)) {
+          // Windows localizes this message, so the match is best-effort.
+          // The fallback below reports a generic elevation failure instead
+          // of claiming that the user denied the prompt.
+          elevationError.code = 'ELEVATION_CANCELLED';
+        } else {
+          elevationError.message = 'Failed to request elevation' +
+            (stderr && stderr.trim() ? ': ' + stderr.trim() : '.');
+        }
+        return end(elevationError, stdout, stderr);
+      }
       end();
     }
   );
