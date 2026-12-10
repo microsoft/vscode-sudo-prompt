@@ -120,6 +120,14 @@ function Exec() {
       }
     }
   }
+  if (typeof options.timeout !== 'undefined') {
+    if (typeof options.timeout !== 'number' || !isFinite(options.timeout) ||
+        options.timeout <= 0) {
+      return end(
+        new Error('options.timeout must be a positive number of milliseconds.')
+      );
+    }
+  }
   var platform = Node.process.platform;
   if (platform !== 'darwin' && platform !== 'linux' && platform !== 'win32') {
     return end(new Error('Platform not yet supported.'));
@@ -429,6 +437,45 @@ function Remove(path, end) {
   Node.child.exec(command, { encoding: 'utf-8' }, end);
 }
 
+function RemoveStaleTempDirectories(temp, end) {
+  Node.fs.readdir(temp,
+    function(error, entries) {
+      if (error) return end();
+      var pending = 1;
+      function done() {
+        pending -= 1;
+        if (pending === 0) end();
+      }
+      entries.forEach(function(name) {
+        // Only directories named exactly like our UUID directories, never a
+        // wildcard: a stale sweep must not touch unrelated temp data.
+        if (!/^[0-9a-f]{32}$/.test(name)) return;
+        var path = Node.path.join(temp, name);
+        pending += 1;
+        Node.fs.lstat(path,
+          function(error, stats) {
+            if (error || !stats.isDirectory() || stats.isSymbolicLink()) {
+              return done();
+            }
+            var mtime = typeof stats.mtimeMs === 'number'
+              ? stats.mtimeMs
+              : stats.mtime.getTime();
+            if (Date.now() - mtime < STALE_TEMP_TTL) return done();
+            Remove(path,
+              function() {
+                // Cleanup is best-effort: a failure here must not block the
+                // new invocation.
+                done();
+              }
+            );
+          }
+        );
+      });
+      done();
+    }
+  );
+}
+
 function UUID(instance, end) {
   Node.crypto.randomBytes(256,
     function(error, random) {
@@ -460,6 +507,14 @@ function ValidName(string) {
 function Windows(instance, callback) {
   var temp = Node.os.tmpdir();
   if (!temp) return callback(new Error('os.tmpdir() not defined.'));
+  RemoveStaleTempDirectories(temp,
+    function() {
+      WindowsCreate(instance, temp, callback);
+    }
+  );
+}
+
+function WindowsCreate(instance, temp, callback) {
   UUID(instance,
     function(error, uuid) {
       if (error) return callback(error);
@@ -556,7 +611,15 @@ function WindowsResult(instance, end) {
           Node.fs.readFile(instance.pathStderr, 'utf-8',
             function(error, stderr) {
               if (error) return end(error);
-              code = parseInt(code.trim(), 10);
+              code = code.trim();
+              if (!/^\d+$/.test(code)) {
+                error = new Error(
+                  'Invalid status file content: ' + JSON.stringify(code)
+                );
+                error.code = 'EINVALIDSTATUS';
+                return end(error, stdout, stderr);
+              }
+              code = parseInt(code, 10);
               if (code === 0) {
                 end(undefined, stdout, stderr);
               } else {
@@ -580,32 +643,60 @@ function WindowsWaitForStatus(instance, end) {
   // PowerShell can be used to elevate and wait on Windows 10.
   // PowerShell can be used to elevate on Windows 7 but it cannot wait.
   // powershell.exe Start-Process cmd.exe -Verb runAs -Wait
-  Node.fs.stat(instance.pathStatus,
-    function(error, stats) {
-      if ((error && error.code === 'ENOENT') || stats.size < 2) {
-        // Retry if file does not exist or is not finished writing.
-        // We expect a file size of 2. That should cover at least "0\r".
-        // We use a 1 second timeout to keep a light footprint for long-lived
-        // sudo-prompt processes.
-        setTimeout(
-          function() {
-            // If administrator has no password and user clicks Yes, then
-            // PowerShell returns no error and execute (and command) never runs.
-            // We check that command output has been redirected to stdout file:
-            Node.fs.stat(instance.pathStdout,
-              function(error) {
-                if (error) return end(new Error(PERMISSION_DENIED));
-                WindowsWaitForStatus(instance, end);
-              }
-            );
-          },
-          1000
+  if (typeof instance.timeoutAt === 'undefined') {
+    instance.timeoutAt = Date.now() +
+      (typeof instance.options.timeout === 'number'
+        ? instance.options.timeout
+        : DEFAULT_TIMEOUT);
+  }
+  function timedOut() {
+    var error = new Error('Timed out waiting for the elevated process.');
+    error.code = 'ETIMEDOUT';
+    end(error);
+  }
+  if (Date.now() >= instance.timeoutAt) return timedOut();
+  function retry() {
+    // We use a 1 second timeout to keep a light footprint for long-lived
+    // sudo-prompt processes.
+    var remaining = instance.timeoutAt - Date.now();
+    setTimeout(
+      function() {
+        if (Date.now() >= instance.timeoutAt) return timedOut();
+        // If administrator has no password and user clicks Yes, then
+        // PowerShell returns no error and execute (and command) never runs.
+        // We check that command output has been redirected to stdout file:
+        Node.fs.stat(instance.pathStdout,
+          function(error) {
+            if (error) return end(new Error(PERMISSION_DENIED));
+            WindowsWaitForStatus(instance, end);
+          }
         );
-      } else if (error) {
-        end(error);
-      } else {
-        end();
+      },
+      Math.max(0, Math.min(1000, remaining))
+    );
+  }
+  Node.fs.stat(instance.pathStatus,
+    function(error) {
+      if (error && error.code !== 'ENOENT') {
+        // Do not dereference stats: fs.stat can fail with EACCES, EPERM or
+        // EBUSY (antivirus, ACL changes) while the temp directory is in use.
+        return end(error);
       }
+      if (error) return retry();
+      Node.fs.readFile(instance.pathStatus, 'utf-8',
+        function(error, status) {
+          if (error && error.code !== 'ENOENT') return end(error);
+          if (error) return retry();
+          // (echo %ERRORLEVEL%) > status writes "<digits>\r\n". Only a full
+          // line is complete: a prefix such as "1\r" of a multi-digit code
+          // must keep polling.
+          if (/^\d+\r?\n$/.test(status)) return end();
+          if (/^\d*\r?$/.test(status)) return retry();
+          // Not a prefix of a valid status: stop polling and let
+          // WindowsResult report a precise EINVALIDSTATUS error.
+          end();
+        }
+      );
     }
   );
 }
@@ -688,3 +779,10 @@ var NO_POLKIT_AGENT = 'No polkit authentication agent found.';
 
 // See issue 66:
 var MAX_BUFFER = 134217728;
+
+// Five minutes is deliberately conservative: elevation may sit behind a UAC
+// prompt and long commands are legitimate. Callers can override it per call.
+var DEFAULT_TIMEOUT = 5 * 60 * 1000;
+
+// Temp directories left behind by a killed process are removed after this age.
+var STALE_TEMP_TTL = 24 * 60 * 60 * 1000;
