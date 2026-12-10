@@ -556,7 +556,15 @@ function WindowsResult(instance, end) {
           Node.fs.readFile(instance.pathStderr, 'utf-8',
             function(error, stderr) {
               if (error) return end(error);
-              code = parseInt(code.trim(), 10);
+              code = code.trim();
+              if (!/^\d+$/.test(code)) {
+                error = new Error(
+                  'Invalid status file content: ' + JSON.stringify(code)
+                );
+                error.code = 'EINVALIDSTATUS';
+                return end(error, stdout, stderr);
+              }
+              code = parseInt(code, 10);
               if (code === 0) {
                 end(undefined, stdout, stderr);
               } else {
@@ -580,37 +588,46 @@ function WindowsWaitForStatus(instance, end) {
   // PowerShell can be used to elevate and wait on Windows 10.
   // PowerShell can be used to elevate on Windows 7 but it cannot wait.
   // powershell.exe Start-Process cmd.exe -Verb runAs -Wait
+  function retry() {
+    // We use a 1 second timeout to keep a light footprint for long-lived
+    // sudo-prompt processes.
+    setTimeout(
+      function() {
+        // If administrator has no password and user clicks Yes, then
+        // PowerShell returns no error and execute (and command) never runs.
+        // We check that command output has been redirected to stdout file:
+        Node.fs.stat(instance.pathStdout,
+          function(error) {
+            if (error) return end(new Error(PERMISSION_DENIED));
+            WindowsWaitForStatus(instance, end);
+          }
+        );
+      },
+      1000
+    );
+  }
   Node.fs.stat(instance.pathStatus,
-    function(error, stats) {
+    function(error) {
       if (error && error.code !== 'ENOENT') {
         // Do not dereference stats: fs.stat can fail with EACCES, EPERM or
         // EBUSY (antivirus, ACL changes) while the temp directory is in use.
         return end(error);
       }
-      if (error || stats.size < 2) {
-        // Retry if file does not exist or is not finished writing.
-        // We expect a file size of 2. That should cover at least "0\r".
-        // We use a 1 second timeout to keep a light footprint for long-lived
-        // sudo-prompt processes.
-        setTimeout(
-          function() {
-            // If administrator has no password and user clicks Yes, then
-            // PowerShell returns no error and execute (and command) never runs.
-            // We check that command output has been redirected to stdout file:
-            Node.fs.stat(instance.pathStdout,
-              function(error) {
-                if (error) return end(new Error(PERMISSION_DENIED));
-                WindowsWaitForStatus(instance, end);
-              }
-            );
-          },
-          1000
-        );
-      } else if (error) {
-        end(error);
-      } else {
-        end();
-      }
+      if (error) return retry();
+      Node.fs.readFile(instance.pathStatus, 'utf-8',
+        function(error, status) {
+          if (error && error.code !== 'ENOENT') return end(error);
+          if (error) return retry();
+          // (echo %ERRORLEVEL%) > status writes "<digits>\r\n". Only a full
+          // line is complete: a prefix such as "1\r" of a multi-digit code
+          // must keep polling.
+          if (/^\d+\r?\n$/.test(status)) return end();
+          if (/^\d*\r?$/.test(status)) return retry();
+          // Not a prefix of a valid status: stop polling and let
+          // WindowsResult report a precise EINVALIDSTATUS error.
+          end();
+        }
+      );
     }
   );
 }
