@@ -101,7 +101,7 @@ function Exec() {
         // in Portable Character Set and do not begin with a digit. Other
         // characters may be permitted by an implementation; applications shall
         // tolerate the presence of such names."
-        if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) {
+        if (!ValidEnvKey(key)) {
           return end(
             new Error(
               'options.env has an invalid environment variable name: ' +
@@ -455,6 +455,14 @@ function ValidName(string) {
   if (string.trim().length === 0) return false;
   if (string.length > 70) return false;
   return true;
+}
+
+function ValidEnvKey(key) {
+  if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) return true;
+  // Windows also defines names with parentheses (issue 116). Accept only
+  // those exact names instead of widening the general regex, which would
+  // also admit separators and shell metacharacters.
+  return /^(CommonProgramFiles|ProgramFiles)\(x86\)$/i.test(key);
 }
 
 function Windows(instance, callback) {
