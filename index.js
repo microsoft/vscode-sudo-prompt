@@ -472,7 +472,6 @@ function Windows(instance, callback) {
           new Error('instance.path cannot contain double-quotes.')
         );
       }
-      instance.pathElevate = Node.path.join(instance.path, 'elevate.vbs');
       instance.pathExecute = Node.path.join(instance.path, 'execute.bat');
       instance.pathCommand = Node.path.join(instance.path, 'command.bat');
       instance.pathStdout = Node.path.join(instance.path, 'stdout');
@@ -518,8 +517,6 @@ function Windows(instance, callback) {
 }
 
 function WindowsElevate(instance, end) {
-  // We used to use this for executing elevate.vbs:
-  // var command = 'cscript.exe //NoLogo "' + instance.pathElevate + '"';
   var command = [];
   command.push('powershell.exe');
   command.push('Start-Process');
@@ -639,18 +636,6 @@ function WindowsWriteCommandScript(instance, end) {
   script.push(instance.command);
   script = script.join('\r\n');
   Node.fs.writeFile(instance.pathCommand, script, 'utf-8', end);
-}
-
-function WindowsWriteElevateScript(instance, end) {
-  // We do not use VBScript to elevate since it does not return an error if
-  // the user does not grant permission. This is here for reference.
-  // var script = [];
-  // script.push('Set objShell = CreateObject("Shell.Application")');
-  // script.push(
-  // 'objShell.ShellExecute "' + instance.pathExecute + '", "", "", "runas", 0'
-  // );
-  // script = script.join('\r\n');
-  // Node.fs.writeFile(instance.pathElevate, script, 'utf-8', end);
 }
 
 function WindowsWriteExecuteScript(instance, end) {
