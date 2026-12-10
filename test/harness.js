@@ -76,11 +76,12 @@ function createHarness(options) {
     });
   }
 
-  function setDir(p, mtimeMs) {
+  function setDir(p, mtimeMs, dirOptions) {
     var target = key(p);
     ensureDir(path.dirname(target));
     dirs.set(target, {
-      mtimeMs: typeof mtimeMs === 'number' ? mtimeMs : Date.now()
+      mtimeMs: typeof mtimeMs === 'number' ? mtimeMs : Date.now(),
+      symlink: !!(dirOptions && dirOptions.symlink)
     });
   }
 
@@ -111,15 +112,18 @@ function createHarness(options) {
           size: size,
           mtimeMs: file.mtimeMs,
           isFile: function () { return true; },
-          isDirectory: function () { return false; }
+          isDirectory: function () { return false; },
+          isSymbolicLink: function () { return false; }
         });
       }
       if (dirs.has(target)) {
+        var dir = dirs.get(target);
         return cb(null, {
           size: 0,
-          mtimeMs: dirs.get(target).mtimeMs,
+          mtimeMs: dir.mtimeMs,
           isFile: function () { return false; },
-          isDirectory: function () { return true; }
+          isDirectory: function () { return !dir.symlink; },
+          isSymbolicLink: function () { return !!dir.symlink; }
         });
       }
       cb(enoent(target));

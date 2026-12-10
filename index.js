@@ -437,6 +437,45 @@ function Remove(path, end) {
   Node.child.exec(command, { encoding: 'utf-8' }, end);
 }
 
+function RemoveStaleTempDirectories(temp, end) {
+  Node.fs.readdir(temp,
+    function(error, entries) {
+      if (error) return end();
+      var pending = 1;
+      function done() {
+        pending -= 1;
+        if (pending === 0) end();
+      }
+      entries.forEach(function(name) {
+        // Only directories named exactly like our UUID directories, never a
+        // wildcard: a stale sweep must not touch unrelated temp data.
+        if (!/^[0-9a-f]{32}$/.test(name)) return;
+        var path = Node.path.join(temp, name);
+        pending += 1;
+        Node.fs.lstat(path,
+          function(error, stats) {
+            if (error || !stats.isDirectory() || stats.isSymbolicLink()) {
+              return done();
+            }
+            var mtime = typeof stats.mtimeMs === 'number'
+              ? stats.mtimeMs
+              : stats.mtime.getTime();
+            if (Date.now() - mtime < STALE_TEMP_TTL) return done();
+            Remove(path,
+              function() {
+                // Cleanup is best-effort: a failure here must not block the
+                // new invocation.
+                done();
+              }
+            );
+          }
+        );
+      });
+      done();
+    }
+  );
+}
+
 function UUID(instance, end) {
   Node.crypto.randomBytes(256,
     function(error, random) {
@@ -468,6 +507,14 @@ function ValidName(string) {
 function Windows(instance, callback) {
   var temp = Node.os.tmpdir();
   if (!temp) return callback(new Error('os.tmpdir() not defined.'));
+  RemoveStaleTempDirectories(temp,
+    function() {
+      WindowsCreate(instance, temp, callback);
+    }
+  );
+}
+
+function WindowsCreate(instance, temp, callback) {
   UUID(instance,
     function(error, uuid) {
       if (error) return callback(error);
@@ -736,3 +783,6 @@ var MAX_BUFFER = 134217728;
 // Five minutes is deliberately conservative: elevation may sit behind a UAC
 // prompt and long commands are legitimate. Callers can override it per call.
 var DEFAULT_TIMEOUT = 5 * 60 * 1000;
+
+// Temp directories left behind by a killed process are removed after this age.
+var STALE_TEMP_TTL = 24 * 60 * 60 * 1000;
