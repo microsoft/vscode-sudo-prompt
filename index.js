@@ -582,7 +582,12 @@ function WindowsWaitForStatus(instance, end) {
   // powershell.exe Start-Process cmd.exe -Verb runAs -Wait
   Node.fs.stat(instance.pathStatus,
     function(error, stats) {
-      if ((error && error.code === 'ENOENT') || stats.size < 2) {
+      if (error && error.code !== 'ENOENT') {
+        // Do not dereference stats: fs.stat can fail with EACCES, EPERM or
+        // EBUSY (antivirus, ACL changes) while the temp directory is in use.
+        return end(error);
+      }
+      if (error || stats.size < 2) {
         // Retry if file does not exist or is not finished writing.
         // We expect a file size of 2. That should cover at least "0\r".
         // We use a 1 second timeout to keep a light footprint for long-lived
