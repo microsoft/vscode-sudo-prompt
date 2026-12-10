@@ -484,8 +484,19 @@ function Windows(instance, callback) {
           function end(error, stdout, stderr) {
             Remove(instance.path,
               function(errorRemove) {
-                if (error) return callback(error);
-                if (errorRemove) return callback(errorRemove);
+                if (error) {
+                  if (errorRemove) error.cleanupError = errorRemove;
+                  return callback(error, stdout, stderr);
+                }
+                if (errorRemove) {
+                  // Cleanup is best-effort: a successful command must stay
+                  // successful and keep its output. Surface the failure
+                  // without turning it into the command result.
+                  console.warn(
+                    'sudo-prompt: could not remove ' + instance.path + ': ' +
+                    errorRemove.message
+                  );
+                }
                 callback(undefined, stdout, stderr);
               }
             );
