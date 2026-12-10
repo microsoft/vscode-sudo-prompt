@@ -120,6 +120,14 @@ function Exec() {
       }
     }
   }
+  if (typeof options.timeout !== 'undefined') {
+    if (typeof options.timeout !== 'number' || !isFinite(options.timeout) ||
+        options.timeout <= 0) {
+      return end(
+        new Error('options.timeout must be a positive number of milliseconds.')
+      );
+    }
+  }
   var platform = Node.process.platform;
   if (platform !== 'darwin' && platform !== 'linux' && platform !== 'win32') {
     return end(new Error('Platform not yet supported.'));
@@ -588,11 +596,25 @@ function WindowsWaitForStatus(instance, end) {
   // PowerShell can be used to elevate and wait on Windows 10.
   // PowerShell can be used to elevate on Windows 7 but it cannot wait.
   // powershell.exe Start-Process cmd.exe -Verb runAs -Wait
+  if (typeof instance.timeoutAt === 'undefined') {
+    instance.timeoutAt = Date.now() +
+      (typeof instance.options.timeout === 'number'
+        ? instance.options.timeout
+        : DEFAULT_TIMEOUT);
+  }
+  function timedOut() {
+    var error = new Error('Timed out waiting for the elevated process.');
+    error.code = 'ETIMEDOUT';
+    end(error);
+  }
+  if (Date.now() >= instance.timeoutAt) return timedOut();
   function retry() {
     // We use a 1 second timeout to keep a light footprint for long-lived
     // sudo-prompt processes.
+    var remaining = instance.timeoutAt - Date.now();
     setTimeout(
       function() {
+        if (Date.now() >= instance.timeoutAt) return timedOut();
         // If administrator has no password and user clicks Yes, then
         // PowerShell returns no error and execute (and command) never runs.
         // We check that command output has been redirected to stdout file:
@@ -603,7 +625,7 @@ function WindowsWaitForStatus(instance, end) {
           }
         );
       },
-      1000
+      Math.max(0, Math.min(1000, remaining))
     );
   }
   Node.fs.stat(instance.pathStatus,
@@ -710,3 +732,7 @@ var NO_POLKIT_AGENT = 'No polkit authentication agent found.';
 
 // See issue 66:
 var MAX_BUFFER = 134217728;
+
+// Five minutes is deliberately conservative: elevation may sit behind a UAC
+// prompt and long commands are legitimate. Callers can override it per call.
+var DEFAULT_TIMEOUT = 5 * 60 * 1000;
